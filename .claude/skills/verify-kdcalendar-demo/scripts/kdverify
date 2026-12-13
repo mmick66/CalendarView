@@ -1,0 +1,319 @@
+#!/bin/bash
+# Drives the KDCalendarDemo app in a simulator that belongs to this checkout.
+#
+#   kdverify launch [app arguments]     build, install and start the app; ends when it is usable
+#   kdverify relaunch [app arguments]   restart the installed app with other arguments, no build
+#   kdverify doctor                     read-only: is this instance worth driving?
+#   kdverify ui <evidence> <step>...    perform steps in the app; evidence lands in the named folder
+#   kdverify shot <evidence> <name>     a screenshot without going through the driver
+#   kdverify stdout                     what the app printed since it started
+#   kdverify day <offset>               the en_US accessibility date of today plus <offset> days
+#   kdverify calendar grant|revoke|reset  set the app's calendar permission; this stops the app
+#   kdverify cleanup [--all]            stop the app, delete the simulator; --all drops the builds too
+#
+# KDV_LOCALE=<locale> before launch or relaunch starts the app in that locale (default en_US).
+# Everything it makes is under .build/verify. Evidence is in .build/verify/evidence and no command
+# removes it.
+set -euo pipefail
+
+skill_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(git -C "$skill_dir" rev-parse --show-toplevel)"
+bundle="com.karmadust.KDCalendarDemo"
+simulator_name="KDCalendar verify $(basename "$root")"
+
+work="$root/.build/verify"
+evidence_root="$work/evidence"
+scratch="$work/run"
+state="$scratch/state"
+app_build="$work/app"
+driver_build="$work/driver"
+app_product="$app_build/Build/Products/Debug-iphonesimulator/KDCalendarDemo.app"
+driver_project="$skill_dir/driver/Driver.xcodeproj"
+
+die() {
+    echo "kdverify: $*" >&2
+    exit 1
+}
+
+# The simulator this checkout owns, found by name. Empty when there is none.
+find_simulator() {
+    xcrun simctl list devices -j | python3 -I -c '
+import json, sys
+name = sys.argv[1]
+for devices in json.load(sys.stdin)["devices"].values():
+    for device in devices:
+        if device["name"] == name and device.get("isAvailable", True):
+            print(device["udid"], device["state"]); sys.exit()
+' "$simulator_name"
+}
+
+simulator_udid() { find_simulator | cut -d' ' -f1; }
+simulator_state() { find_simulator | cut -d' ' -f2; }
+
+require_simulator() {
+    udid="$(simulator_udid)"
+    [ -n "$udid" ] || die "no simulator named '$simulator_name'; run: kdverify launch -sampleEvents"
+    [ "$(simulator_state)" = Booted ] || die "the simulator is not booted; run: kdverify launch -sampleEvents"
+}
+
+# The pid of the demo app on the simulator, or nothing.
+app_pid() {
+    xcrun simctl spawn "$udid" launchctl list 2>/dev/null \
+        | awk -v id="UIKitApplication:$bundle" 'index($3, id) == 1 && $1 != "-" { print $1 }'
+}
+
+# Runs a build quietly and shows the end of its log only when it fails.
+build() {
+    local title="$1" log="$2"
+    shift 2
+    if "$@" >"$log" 2>&1; then
+        echo "✔ $title"
+    else
+        echo "✘ $title failed; the end of $log:"
+        grep -E "error:|failed" "$log" | tail -20 || true
+        tail -20 "$log"
+        exit 1
+    fi
+}
+
+# Newest change among the files a build depends on, as seconds since 1970.
+newest() {
+    find "$@" -type f -not -name '.DS_Store' -exec stat -f %m {} + | sort -n | tail -1
+}
+
+start_app() {
+    local running
+    running="$(app_pid)"
+    if [ -n "$running" ]; then
+        xcrun simctl terminate "$udid" "$bundle"
+    fi
+    : >"$scratch/app-stdout.log"
+    : >"$scratch/app-stderr.log"
+    # A new simulator takes the Mac's language and region, and the day labels follow them. Pinning
+    # both keeps the labels in the recipes the same on every machine.
+    local locale="${KDV_LOCALE:-en_US}"
+    local launched
+    # NSUnbufferedIO makes each print reach the log at once instead of when a buffer fills.
+    launched="$(SIMCTL_CHILD_NSUnbufferedIO=YES xcrun simctl launch \
+        --stdout="$scratch/app-stdout.log" --stderr="$scratch/app-stderr.log" \
+        "$udid" "$bundle" -AppleLocale "$locale" -AppleLanguages "(${locale%%_*})" "$@")"
+    {
+        echo "udid=$udid"
+        echo "pid=${launched##*: }"
+        echo "arguments=$*"
+        echo "locale=$locale"
+        echo "started=$(date '+%Y-%m-%d %H:%M:%S')"
+    } >"$state"
+    # A process that answers is not yet a usable app: wait until the tab bar is on screen.
+    if ! run_steps "$scratch/ready" "wait tabBar" >/dev/null; then
+        cat "$scratch/ready/log.txt" 2>/dev/null || true
+        die "the app started but its tab bar never appeared; see $scratch/ui.log"
+    fi
+    echo "✔ app running (pid ${launched##*: }) in $locale with arguments: ${*:-none}"
+}
+
+# run_steps <output folder> <step>...
+run_steps() {
+    local out="$1"
+    shift
+    mkdir -p "$out" "$scratch"
+    local steps="$scratch/steps.txt"
+    printf '%s\n' "$@" >"$steps"
+    local before=0
+    [ -f "$out/log.txt" ] && before="$(wc -l <"$out/log.txt")"
+    local status=0
+    TEST_RUNNER_KDV_STEPS="$steps" TEST_RUNNER_KDV_OUT="$out" xcodebuild test-without-building \
+        -project "$driver_project" -scheme Driver -destination "id=$udid" \
+        -derivedDataPath "$driver_build" -parallel-testing-enabled NO \
+        >"$scratch/ui.log" 2>&1 || status=$?
+    if [ -f "$out/log.txt" ] && [ "$(wc -l <"$out/log.txt")" -gt "$before" ]; then
+        tail -n "+$((before + 1))" "$out/log.txt"
+    else
+        echo "the driver wrote no log; the end of $scratch/ui.log:"
+        tail -25 "$scratch/ui.log"
+        status=1
+    fi
+    return "$status"
+}
+
+command="${1:-}"
+[ $# -gt 0 ] && shift
+
+case "$command" in
+launch)
+    mkdir -p "$scratch"
+    udid="$(simulator_udid)"
+    if [ -z "$udid" ]; then
+        runtime="$(xcrun simctl list runtimes -j | python3 -I -c '
+import json, sys
+ios = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
+print(max(ios, key=lambda r: [int(p) for p in r["version"].split(".")])["identifier"])
+')"
+        udid="$(xcrun simctl create "$simulator_name" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime")"
+        echo "✔ created simulator '$simulator_name' ($udid)"
+    fi
+    if [ "$(simulator_state)" != Booted ]; then
+        xcrun simctl boot "$udid"
+    fi
+    xcrun simctl bootstatus "$udid" -b >/dev/null
+    echo "✔ simulator booted ($udid)"
+
+    build "demo app built" "$scratch/build-app.log" \
+        xcodebuild -project "$root/Example/KDCalendarDemo.xcodeproj" -scheme KDCalendarDemo \
+        -destination "id=$udid" -derivedDataPath "$app_build" CODE_SIGNING_ALLOWED=NO build
+    build "driver built" "$scratch/build-driver.log" \
+        xcodebuild -project "$driver_project" -scheme Driver -destination "id=$udid" \
+        -derivedDataPath "$driver_build" build-for-testing
+
+    if [ -n "$(app_pid)" ]; then
+        xcrun simctl terminate "$udid" "$bundle"
+    fi
+    xcrun simctl install "$udid" "$app_product"
+    echo "✔ app installed"
+    start_app "$@"
+    ;;
+
+relaunch)
+    require_simulator
+    mkdir -p "$scratch"
+    xcrun simctl get_app_container "$udid" "$bundle" app >/dev/null 2>&1 \
+        || die "the app is not installed; run: kdverify launch -sampleEvents"
+    start_app "$@"
+    ;;
+
+doctor)
+    failures=0
+    pass() { echo "✔ $*"; }
+    fail() {
+        echo "✘ $*"
+        failures=$((failures + 1))
+    }
+
+    udid="$(simulator_udid)"
+    if [ -z "$udid" ]; then
+        fail "no simulator named '$simulator_name'"
+        echo "fix: kdverify launch -sampleEvents"
+        exit 1
+    fi
+    if [ "$(simulator_state)" = Booted ]; then
+        pass "simulator '$simulator_name' is booted ($udid)"
+    else
+        fail "simulator '$simulator_name' is $(simulator_state), not booted"
+        echo "fix: kdverify launch -sampleEvents"
+        exit 1
+    fi
+
+    if [ -d "$app_product" ]; then
+        sources="$(newest "$root/Sources" "$root/Example/KDCalendarDemo" "$root/Package.swift" \
+            "$root/Example/KDCalendarDemo.xcodeproj/project.pbxproj")"
+        built="$(stat -f %m "$app_product/KDCalendarDemo")"
+        if [ "$sources" -le "$built" ]; then
+            pass "the build is newer than every source file"
+        else
+            fail "a source file changed after the build; the app on screen is not this checkout's code"
+        fi
+        installed="$(xcrun simctl get_app_container "$udid" "$bundle" app 2>/dev/null || true)"
+        if [ -z "$installed" ]; then
+            fail "the app is not installed on the simulator"
+        elif diff -rq "$app_product" "$installed" >/dev/null 2>&1; then
+            pass "the installed app is the build in $app_product"
+        else
+            fail "the installed app differs from the build in $app_product"
+        fi
+    else
+        fail "no build of the demo app in $app_build"
+    fi
+
+    if ls "$driver_build"/Build/Products/*.xctestrun >/dev/null 2>&1; then
+        driver_sources="$(newest "$skill_dir/driver")"
+        driver_built="$(stat -f %m "$(ls -t "$driver_build"/Build/Products/*.xctestrun | head -1)")"
+        if [ "$driver_sources" -le "$driver_built" ]; then
+            pass "the driver is built and current"
+        else
+            fail "the driver's sources changed after it was built"
+        fi
+    else
+        fail "the driver is not built"
+    fi
+
+    pid="$(app_pid)"
+    recorded="$(sed -n 's/^pid=//p' "$state" 2>/dev/null || true)"
+    if [ -z "$pid" ]; then
+        fail "the app is not running"
+    elif [ "$pid" = "$recorded" ]; then
+        pass "the app is running (pid $pid), started $(sed -n 's/^started=//p' "$state") in $(sed -n 's/^locale=//p' "$state") with arguments: $(sed -n 's/^arguments=//p' "$state")"
+    else
+        fail "the app is running as pid $pid, but kdverify started pid ${recorded:-none}: its arguments are unknown"
+    fi
+
+    if [ "$failures" -gt 0 ]; then
+        echo "fix: kdverify launch <arguments> rebuilds, reinstalls and restarts; kdverify relaunch <arguments> only restarts"
+        exit 1
+    fi
+    ;;
+
+ui)
+    [ $# -ge 2 ] || die "usage: kdverify ui <evidence> <step>..."
+    require_simulator
+    name="$1"
+    shift
+    run_steps "$evidence_root/$name" "$@" || {
+        echo "evidence: $evidence_root/$name"
+        exit 1
+    }
+    echo "evidence: $evidence_root/$name"
+    ;;
+
+shot)
+    [ $# -eq 2 ] || die "usage: kdverify shot <evidence> <name>"
+    require_simulator
+    mkdir -p "$evidence_root/$1"
+    xcrun simctl io "$udid" screenshot "$evidence_root/$1/$2.png" >/dev/null 2>&1
+    echo "$evidence_root/$1/$2.png"
+    ;;
+
+stdout)
+    # What the app printed since it started. The Classic tab prints each selection.
+    [ -f "$scratch/app-stdout.log" ] || die "the app was not started by kdverify"
+    cat "$scratch/app-stdout.log"
+    ;;
+
+calendar)
+    case "${1:-}" in grant | revoke | reset) ;; *) die "usage: kdverify calendar grant|revoke|reset" ;; esac
+    require_simulator
+    # The system stops the app when its permission changes, so the next step is a relaunch.
+    xcrun simctl privacy "$udid" "$1" calendar "$bundle"
+    echo "✔ calendar permission: $1; run kdverify relaunch <arguments> next"
+    ;;
+
+day)
+    python3 -I -c '
+import datetime, sys
+day = datetime.date.today() + datetime.timedelta(days=int(sys.argv[1]))
+print(f"{day:%A}, {day:%B} {day.day}, {day.year}")
+' "${1:-0}"
+    ;;
+
+cleanup)
+    udid="$(simulator_udid)"
+    if [ -n "$udid" ]; then
+        # Deleting the simulator ends the app and everything else that ran on it.
+        xcrun simctl shutdown "$udid" 2>/dev/null || true
+        xcrun simctl delete "$udid"
+        echo "✔ deleted simulator '$simulator_name' ($udid)"
+    else
+        echo "✔ no simulator to delete"
+    fi
+    rm -rf "$scratch"
+    if [ "${1:-}" = --all ]; then
+        rm -rf "$app_build" "$driver_build"
+        echo "✔ removed the builds"
+    fi
+    echo "evidence kept in $evidence_root"
+    ;;
+
+*)
+    sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    [ -z "$command" ] || [ "$command" = help ] || exit 1
+    ;;
+esac
