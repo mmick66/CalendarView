@@ -6,6 +6,8 @@ All notable changes to KDCalendar are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-13
+
 ### Fixed
 
 - `KDCalendarView.styleForDate(_:)` now restyles the days on screen when the
