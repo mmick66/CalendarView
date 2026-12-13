@@ -31,7 +31,9 @@ struct EventIndex {
         spansBySection = Array(repeating: [], count: months.count)
         for event in events {
             let eventEnd = max(event.startDate, event.endDate)
-            guard event.startDate < gridEnd, eventEnd >= gridStart,
+            // An event that starts before the grid covers its first day only if it ends after
+            // that day starts.
+            guard event.startDate < gridEnd, eventEnd > gridStart || event.startDate >= gridStart,
                 let first = grid.indexPath(for: max(event.startDate, gridStart))
             else { continue }
             // After its first day the event marks each day that starts before it ends. An end at

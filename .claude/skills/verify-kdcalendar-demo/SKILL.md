@@ -78,6 +78,7 @@ before its first step, so put a whole recipe in one call. The app keeps its stat
 | Step | What it does |
 | --- | --- |
 | `tap <selector>` | Taps the matching element that is on screen. |
+| `tap-at <x> <y>` | Taps the screen at that point, in points from the top left. `tap-at 100 20` taps the status bar; the top centre is the Dynamic Island, which takes the tap. |
 | `longpress <selector>` | Presses it for one second. |
 | `swipe left\|right\|up\|down [selector]` | Swipes on the element, or on the window. |
 | `type <text>` | Types into the focused field. |

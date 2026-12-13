@@ -256,6 +256,11 @@ public class CalendarView: UIView {
         collectionView.backgroundColor = .clear
         collectionView.showsHorizontalScrollIndicator = false
         collectionView.showsVerticalScrollIndicator = false
+        // Pages are whole multiples of the bounds, so the safe area must add no room to scroll.
+        collectionView.contentInsetAdjustmentBehavior = .never
+        // A status-bar tap would jump to the first month, and UIKit honours it only when one
+        // scroll view on screen has this on, so leave the gesture to the host's own list.
+        collectionView.scrollsToTop = false
         // Single selection is enforced in didSelectItemAt so that taps on a selected day
         // behave the same in both modes: UIKit reports them as deselections.
         collectionView.allowsMultipleSelection = true

@@ -124,6 +124,15 @@ final class Driver {
             let description = describe(element)
             element.tap()
             return "tapped \(description)"
+        case "tap-at":
+            // A point on the screen rather than an element, such as the status bar, which scrolls
+            // the scroll view that has scrollsToTop on back to its top.
+            let (xText, yText) = split(argument)
+            guard let x = Double(xText), let y = Double(yText) else {
+                throw DriverError("tap-at takes x and y in screen points, such as 'tap-at 100 20'")
+            }
+            springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
+            return "tapped the screen at (\(xText), \(yText))"
         case "longpress":
             let element = try hittable(argument)
             let description = describe(element)
@@ -195,7 +204,7 @@ final class Driver {
             return ""
         default:
             throw DriverError(
-                "unknown step '\(verb)'; steps: tap longpress swipe type wait assert-exists assert-missing "
+                "unknown step '\(verb)'; steps: tap tap-at longpress swipe type wait assert-exists assert-missing "
                     + "assert-selected assert-not-selected assert-enabled assert-disabled assert-count find "
                     + "screenshot tree sleep system-tap")
         }

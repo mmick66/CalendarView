@@ -325,6 +325,23 @@ struct EngineTests: CalendarFixture {
         #expect(try titles(1, 25) == ["a second"])
     }
 
+    @Test func anEventEndingAtTheGridsFirstMidnightLeavesTheFirstDayUnmarked() throws {
+        // CalendarView-4qn.19: the grid starts on 1 January 2024, as the event ends.
+        let utc = calendar("UTC")
+        let grid = try #require(
+            MonthGrid(start: date(utc, 2024, 1, 1), end: date(utc, 2024, 1, 31), calendar: utc, firstWeekday: 2))
+        let index = EventIndex(
+            events: [
+                CalendarEvent(
+                    title: "new year's eve", startDate: date(utc, 2023, 12, 31, hour: 10),
+                    endDate: date(utc, 2024, 1, 1)),
+                CalendarEvent(title: "no length", startDate: date(utc, 2024, 1, 1), endDate: date(utc, 2024, 1, 1)),
+            ], grid: grid)
+        // January 2024 starts on a Monday, the first column.
+        #expect(index[IndexPath(item: 0, section: 0)].map(\.title) == ["no length"])
+        #expect(index[IndexPath(item: 1, section: 0)].isEmpty)
+    }
+
     @Test func anEventEndingJustAfterASkippedMidnightKeepsItsLastDay() throws {
         // Adding a day to 8 September 2024 in Santiago lands on 01:00, so a walk that does not
         // return to the start of each day reaches the 10th after this event has ended at 00:30.
@@ -349,9 +366,6 @@ struct EngineTests: CalendarFixture {
 
     /// The events on each cell, found the straightforward way: one question to the calendar per
     /// event and day.
-    ///
-    /// It marks what ``EventIndex`` marks today, the first day of the grid for an event that ends
-    /// at its first midnight included (CalendarView-4qn.19).
     private func eventsDayByDay(_ events: [CalendarEvent], in grid: MonthGrid) -> [IndexPath: [CalendarEvent]] {
         let calendar = grid.calendar
         let gridStart = grid.months[0].firstDate
@@ -359,7 +373,8 @@ struct EngineTests: CalendarFixture {
         var result: [IndexPath: [CalendarEvent]] = [:]
         for event in events {
             let eventEnd = max(event.startDate, event.endDate)
-            guard event.startDate < gridEnd, eventEnd >= gridStart else { continue }
+            // An event from before the grid that ends as the grid starts covers none of its days.
+            guard event.startDate < gridEnd, eventEnd > gridStart || event.startDate >= gridStart else { continue }
             var day = calendar.startOfDay(for: max(event.startDate, gridStart))
             let last = min(eventEnd, gridEnd)
             repeat {
@@ -744,6 +759,71 @@ struct EngineTests: CalendarFixture {
         #expect(grid.numberOfSections == 13)
         #expect(grid.months.map(\.firstDate) == grid.months.map { chinese.startOfDay(for: $0.firstDate) })
         expectEveryDayRoundTrips(grid, days: 384)
+    }
+
+    @Test func aLunisolarCalendarLaysOutAYearOfMonths() throws {
+        guard #available(iOS 26, *) else { return }
+        let kolkata = calendar("Asia/Kolkata")
+        // Gujarati months start the day after a new moon: 20 December 2025, 18 January and
+        // 17 February 2026, the last of them an annular eclipse.
+        let gujarati = calendar("Asia/Kolkata", identifier: .gujarati)
+        let year = try #require(
+            MonthGrid(
+                start: date(kolkata, 2026, 1, 1), end: date(kolkata, 2026, 12, 31), calendar: gujarati,
+                firstWeekday: 1))
+        #expect(year.numberOfSections >= 12)
+        #expect(
+            year.months.prefix(3).map(\.firstDate)
+                == [date(kolkata, 2025, 12, 21), date(kolkata, 2026, 1, 19), date(kolkata, 2026, 2, 18)])
+        #expect(year.indexPath(for: date(kolkata, 2026, 2, 17, hour: 12))?.section == 1, "the new moon ends a month")
+        #expect(year.indexPath(for: date(kolkata, 2026, 2, 18, hour: 12))?.section == 2)
+        // Vikram months start the day after a full moon: 23 May and 22 June 2024. The second
+        // starts on its day 2, as the calendar skips day 1.
+        let vikram = calendar("Asia/Kolkata", identifier: .vikram)
+        let june = try #require(
+            MonthGrid(
+                start: date(kolkata, 2024, 6, 1), end: date(kolkata, 2024, 6, 30), calendar: vikram, firstWeekday: 1))
+        #expect(june.months.map(\.firstDate) == [date(kolkata, 2024, 5, 24), date(kolkata, 2024, 6, 23)])
+        #expect(vikram.component(.day, from: date(kolkata, 2024, 6, 23)) == 2)
+    }
+
+    @Test func aMonthWithASkippedDayGivesEachDayItsOwnCell() throws {
+        // Samoa skipped 30 December 2011, going from the 29th to the 31st. December 2011 starts on
+        // a Thursday, item 4 with Sunday first, so its thirty days take items 4 to 33.
+        let apia = calendar("Pacific/Apia")
+        let grid = try #require(
+            MonthGrid(start: date(apia, 2011, 12, 1), end: date(apia, 2012, 1, 31), calendar: apia, firstWeekday: 1))
+        let newYearsEve = try #require(grid.indexPath(for: date(apia, 2011, 12, 31, hour: 12)))
+        #expect(newYearsEve == IndexPath(item: 33, section: 0))
+        #expect(grid.content(at: newYearsEve) == .day(date(apia, 2011, 12, 31), dayOfMonth: 31))
+        #expect(grid.content(at: IndexPath(item: 34, section: 0)) == .trailing(dayOfMonth: 1))
+        #expect(grid.indexPath(for: date(apia, 2012, 1, 1)) == IndexPath(item: 0, section: 1), "a Sunday")
+        expectEveryDayRoundTrips(grid, days: 61)
+
+        // The Gregorian calendar follows Thursday 4 October 1582 with Friday 15 October.
+        let utc = calendar("UTC")
+        let reform = try #require(
+            MonthGrid(start: date(utc, 1582, 10, 1), end: date(utc, 1582, 11, 30), calendar: utc, firstWeekday: 2))
+        #expect(reform.indexPath(for: date(utc, 1582, 10, 15)) == IndexPath(item: 4, section: 0))
+        #expect(reform.content(at: IndexPath(item: 4, section: 0)) == .day(date(utc, 1582, 10, 15), dayOfMonth: 15))
+        expectEveryDayRoundTrips(reform, days: 21 + 30)
+
+        guard #available(iOS 26, *) else { return }
+        // Vikram day numbers skip and repeat with the moon: 19 and 20 June 2024 are both day 28, the
+        // month from 23 June has no day 1 and 4 July is day 14. The range stops before 9 July, which
+        // Foundation's `startOfDay(for:)` puts on the 10th.
+        let kolkata = calendar("Asia/Kolkata")
+        let vikram = calendar("Asia/Kolkata", identifier: .vikram)
+        let summer = try #require(
+            MonthGrid(
+                start: date(kolkata, 2024, 6, 1), end: date(kolkata, 2024, 7, 8), calendar: vikram, firstWeekday: 1))
+        expectEveryDayRoundTrips(summer, days: 38)
+        let gujarati = calendar("Asia/Kolkata", identifier: .gujarati)
+        let year = try #require(
+            MonthGrid(
+                start: date(kolkata, 2026, 1, 1), end: date(kolkata, 2026, 12, 31), calendar: gujarati,
+                firstWeekday: 1))
+        expectEveryDayRoundTrips(year, days: 365)
     }
 
     // MARK: Today

@@ -6,6 +6,26 @@ All notable changes to KDCalendar are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `KDCalendarView.styleForDate(_:)` now restyles the days on screen when the
+  closure reads new state, such as an added holiday, instead of waiting until
+  they scroll off and back.
+- Tapping the status bar no longer scrolls a vertical calendar to its first
+  month while the header and `didScrollToMonth` stay on the old one. The
+  calendar now leaves the status-bar tap to your app's own scroll views.
+- A calendar that extends into the safe area (under the home indicator, or edge
+  to edge in landscape) no longer gets extra scroll room from it, so paging
+  always comes to rest on a whole month.
+- A calendar using the Gujarati, Kannada, Marathi, Telugu or Vikram calendar
+  (iOS 26) shows its months, where some ranges used to show none.
+- Months where the calendar skips or repeats a day number (Samoa's December
+  2011, October 1582, the Indian lunisolar calendars) give every day its own
+  cell with its real number. Before, the days after the gap showed the wrong
+  date.
+- An event that ends exactly at midnight on the first day the calendar shows no
+  longer marks that day.
+
 ## [2.2.0] - 2026-11-25
 
 ### Added

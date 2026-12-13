@@ -1267,6 +1267,41 @@ struct PlatformTests: CalendarFixture {
         #expect(isDimmed(10) == false)
     }
 
+    @Test func swiftUIStyleForDateWithNewStateReachesTheDaysOnScreen() {
+        // As with canSelect: a closure that captured new state reloads nothing by itself, and a
+        // SwiftUI caller has no reloadData() to restyle the days already on screen.
+        let box = SelectionBox()
+        let style = makeStyle()
+        var holiday = style
+        holiday.cellColorDefault = .systemPink
+        var holidays: Set<Date> = []
+        func view() -> KDCalendarView {
+            let days = holidays
+            return KDCalendarView(range: date(2024, 1, 1)...date(2024, 1, 31), selection: box.binding)
+                .calendarStyle(style)
+                .styleForDate { days.contains($0) ? holiday : nil }
+        }
+        guard let hosted = hostCalendar(view()) else { return }
+        let (host, calendar) = hosted
+        // January 2024 starts on a Monday, so day n is item n - 1.
+        func background(_ day: Int) -> UIColor? {
+            calendar.layoutIfNeeded()
+            return cell(calendar, IndexPath(item: day - 1, section: 0))?.dayBackgroundView.backgroundColor
+        }
+        #expect(background(10) == style.cellColorDefault)
+
+        holidays = [date(2024, 1, 10)]
+        host.rootView = view()
+        host.view.layoutIfNeeded()
+        #expect(background(10) == .systemPink)
+        #expect(background(11) == style.cellColorDefault)
+
+        holidays = []
+        host.rootView = view()
+        host.view.layoutIfNeeded()
+        #expect(background(10) == style.cellColorDefault)
+    }
+
     // MARK: SwiftUI configuration
 
     @Test func swiftUIConfigurationStartsFromTheDefaultsOfANewCalendarView() {

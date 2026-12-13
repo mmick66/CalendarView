@@ -42,7 +42,8 @@ Preconditions:
   `assert-selected cell:label^=$(kdverify day 5)` and `assert-count 2 staticText:label*=, 20`.
 - **Binding in.** Tap `Select this week`. Steps `tap button:label=Select this week`,
   `assert-selected cell:label^=$(kdverify day 0)` and `assert-count 7 staticText:label*=, 20`. The
-  seven days of the current week are selected in the grid and listed.
+  grid row that holds today, Monday to Sunday, is selected and listed. Assert its first and last
+  day selected and the days either side not selected.
 - **Proof.** Step `screenshot swiftui-selection`. The log carries each mode's taps and counts.
 
 ## Gotchas

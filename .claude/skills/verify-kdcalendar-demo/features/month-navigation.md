@@ -60,5 +60,5 @@ Preconditions:
 - Paging animates. Use `wait` or `assert-exists`, which retry, or `sleep 1` before a `find`.
 - The ranges differ: Classic runs from one month back to twelve ahead, Default from two back to six
   ahead, SwiftUI from one back to three ahead.
-- After its first visit the Default tab's button reads `Default style`, so match it with
-  `button:label^=Default`.
+- The Default tab's button reads `Default` before and after its first visit. A tab's title only
+  changes once the tab has loaded, so `sleep 2` after opening it before reading the label.

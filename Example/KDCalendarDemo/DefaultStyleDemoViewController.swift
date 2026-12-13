@@ -14,7 +14,6 @@ final class DefaultStyleDemoViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Default style"
         view.backgroundColor = .systemBackground
 
         var style = CalendarView.Style.default

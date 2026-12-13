@@ -15,7 +15,6 @@ final class ClassicDemoViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Classic"
         view.backgroundColor = UIColor(red: 252 / 255, green: 252 / 255, blue: 252 / 255, alpha: 1.0)
 
         var style = CalendarView.Style()

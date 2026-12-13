@@ -50,7 +50,7 @@ extension CalendarView: UICollectionViewDataSource {
         case .day(let date, let dayOfMonth):
             let isToday = indexPath == snapshot.today
             let eventsCount = snapshot.eventIndex.count(at: indexPath)
-            configuration.style = delegate?.calendar(self, styleForDate: date) ?? style
+            configuration.style = style(for: date)
             configuration.day = dayOfMonth
             configuration.date = date
             configuration.isOutOfRange = isOutOfRange(indexPath)
@@ -72,6 +72,30 @@ extension CalendarView: UICollectionViewDataSource {
         dayCell.configuration = configuration
 
         return dayCell
+    }
+
+    /// The style of `date`, a day of the grid: the delegate's, or the calendar's when it has none.
+    func style(for date: Date) -> Style {
+        delegate?.calendar(self, styleForDate: date) ?? style
+    }
+
+    /// Asks the delegate again for the style of each day on screen, and restyles the days whose
+    /// answer changed.
+    ///
+    /// A cell takes its day's style when it is configured, so a delegate whose answer changes
+    /// is otherwise heard only at the next ``reloadData()`` or when the cell comes on screen
+    /// again. ``KDCalendarView`` calls this on each update, since its
+    /// ``KDCalendarView/styleForDate(_:)`` closure may have captured new state. Each call asks
+    /// the delegate once and compares two styles for each day cell laid out, and redraws only
+    /// the cells whose style changed.
+    func refreshDayStyles() {
+        for case let cell as CalendarDayCell in collectionView.visibleCells {
+            guard let day = cell.configuration.date else { continue }
+            let dayStyle = style(for: day)
+            if cell.configuration.style != dayStyle {
+                cell.configuration.style = dayStyle
+            }
+        }
     }
 
     /// What VoiceOver reads for a day: its full date, then "Today" and the number of events where

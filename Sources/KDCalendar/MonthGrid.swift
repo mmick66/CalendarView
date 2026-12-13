@@ -17,7 +17,7 @@ struct MonthGrid {
         ///
         /// The cells before it hold the end of the previous month.
         let firstColumn: Int
-        /// The number of days in the month.
+        /// The number of days in the month, which can differ from the numbers they carry.
         let dayCount: Int
     }
 
@@ -44,22 +44,24 @@ struct MonthGrid {
         // carry its time of day along, 01:00 when a daylight saving change skipped its midnight,
         // and counting whole months from there to a month that starts at 00:00 comes up one short.
         var months: [Month] = []
-        var monthEnd = startDay
+        var monthStart = Self.startOfMonth(containing: startDay, calendar: calendar)
+        var monthEnd: Date
         repeat {
-            guard let month = calendar.dateInterval(of: .month, for: monthEnd), month.end > monthEnd,
-                let days = calendar.range(of: .day, in: .month, for: month.start)
-            else { return nil }
-            let weekday = calendar.component(.weekday, from: month.start)
+            monthEnd = Self.endOfMonth(startingAt: monthStart, calendar: calendar)
+            let lastDay = monthEnd.addingTimeInterval(-1)
+            guard let lastOffset = Self.dayOffset(of: lastDay, from: monthStart, calendar: calendar) else { return nil }
+            let weekday = calendar.component(.weekday, from: monthStart)
             let firstColumn = (weekday - firstWeekday + 7) % 7
-            months.append(Month(firstDate: month.start, firstColumn: firstColumn, dayCount: days.count))
-            monthEnd = month.end
+            months.append(Month(firstDate: monthStart, firstColumn: firstColumn, dayCount: lastOffset + 1))
+            monthStart = monthEnd
         } while monthEnd <= endDay
 
         let lastSection = months.count - 1
-        let firstCell = IndexPath(
-            item: months[0].firstColumn + calendar.component(.day, from: startDay) - 1, section: 0)
-        let lastCell = IndexPath(
-            item: months[lastSection].firstColumn + calendar.component(.day, from: endDay) - 1, section: lastSection)
+        guard let startOffset = Self.dayOffset(of: startDay, from: months[0].firstDate, calendar: calendar),
+            let endOffset = Self.dayOffset(of: endDay, from: months[lastSection].firstDate, calendar: calendar)
+        else { return nil }
+        let firstCell = IndexPath(item: months[0].firstColumn + startOffset, section: 0)
+        let lastCell = IndexPath(item: months[lastSection].firstColumn + endOffset, section: lastSection)
         guard firstCell <= lastCell else { return nil }
 
         self.calendar = calendar
@@ -91,8 +93,11 @@ struct MonthGrid {
                 later = middle
             }
         }
-        let dayOfMonth = calendar.component(.day, from: date)
-        return IndexPath(item: months[earlier].firstColumn + dayOfMonth - 1, section: earlier)
+        // Each day of the month has the next cell, whatever its number: a calendar can skip or
+        // repeat a number, as Samoa skipped 30 December 2011.
+        let month = months[earlier]
+        guard let offset = Self.dayOffset(of: date, from: month.firstDate, calendar: calendar) else { return nil }
+        return IndexPath(item: month.firstColumn + offset, section: earlier)
     }
 
     /// What a cell shows.
@@ -115,16 +120,17 @@ struct MonthGrid {
         guard months.indices.contains(indexPath.section) else { return .empty }
         let month = months[indexPath.section]
         let offset = indexPath.item - month.firstColumn
-        if offset >= month.dayCount {
-            return .trailing(dayOfMonth: offset - month.dayCount + 1)
-        }
         guard let date = calendar.date(byAdding: .day, value: offset, to: month.firstDate) else { return .empty }
+        let dayOfMonth = calendar.component(.day, from: date)
         if offset < 0 {
-            return .leading(dayOfMonth: calendar.component(.day, from: date))
+            return .leading(dayOfMonth: dayOfMonth)
+        }
+        if offset >= month.dayCount {
+            return .trailing(dayOfMonth: dayOfMonth)
         }
         // Adding days keeps the time of the first day, which is not the start of every day: a
         // month can start at 01:00, after a skipped midnight, and its other days at 00:00.
-        return .day(calendar.startOfDay(for: date), dayOfMonth: offset + 1)
+        return .day(calendar.startOfDay(for: date), dayOfMonth: dayOfMonth)
     }
 
     /// The day a cell shows, or `nil` for the empty cells before and after the month.
@@ -163,5 +169,64 @@ struct MonthGrid {
             day = calendar.startOfDay(for: next)
         }
         return days
+    }
+
+    // MARK: Measuring a month
+
+    // A month is the run of days the calendar gives one month number. Foundation's month interval
+    // is only a guess at it: in the Indian lunisolar calendars it can end a day early, and for every
+    // day of a month whose day 1 is skipped it gives the month before.
+
+    /// The month of `day`: its era, year, month and whether that is a leap month.
+    private static func month(of day: Date, calendar: Calendar) -> DateComponents {
+        calendar.dateComponents([.era, .year, .month, .isLeapMonth], from: day)
+    }
+
+    /// The start of the day before the day that starts at `day`.
+    private static func dayBefore(_ day: Date, calendar: Calendar) -> Date {
+        calendar.startOfDay(for: day.addingTimeInterval(-1))
+    }
+
+    /// The start of the first day of the month that holds `day`, itself the start of a day.
+    private static func startOfMonth(containing day: Date, calendar: Calendar) -> Date {
+        let month = Self.month(of: day, calendar: calendar)
+        var first = day
+        if let guess = calendar.dateInterval(of: .month, for: day)?.start, guess < day,
+            Self.month(of: guess, calendar: calendar) == month
+        {
+            first = guess
+        }
+        while Self.month(of: dayBefore(first, calendar: calendar), calendar: calendar) == month {
+            first = dayBefore(first, calendar: calendar)
+        }
+        return first
+    }
+
+    /// The start of the first day after the month that starts at `first`.
+    private static func endOfMonth(startingAt first: Date, calendar: Calendar) -> Date {
+        let month = Self.month(of: first, calendar: calendar)
+        var end = first
+        if let guess = calendar.dateInterval(of: .month, for: first)?.end, guess > first {
+            end = guess
+        }
+        // Forward while `end` is a day of the month, then back while the day before it is not.
+        while Self.month(of: end, calendar: calendar) == month,
+            let next = calendar.date(byAdding: .day, value: 1, to: end)
+        {
+            // Where a DST change skips midnight, adding a day lands after it, so return to the start.
+            end = calendar.startOfDay(for: next)
+        }
+        while Self.month(of: dayBefore(end, calendar: calendar), calendar: calendar) != month {
+            end = dayBefore(end, calendar: calendar)
+        }
+        return end
+    }
+
+    /// The number of days from the day that starts at `first` to the day of `date`.
+    private static func dayOffset(of date: Date, from first: Date, calendar: Calendar) -> Int? {
+        // Counted to the middle of the day: counting to its start comes up one short when that is
+        // 00:00 and `first`, after a skipped midnight, starts at 01:00.
+        let middle = calendar.startOfDay(for: date).addingTimeInterval(12 * 3600)
+        return calendar.dateComponents([.day], from: first, to: middle).day
     }
 }

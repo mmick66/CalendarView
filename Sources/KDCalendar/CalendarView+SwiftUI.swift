@@ -199,6 +199,11 @@ public struct KDCalendarView: UIViewRepresentable {
     public func canSelect(_ predicate: @escaping (_ date: Date) -> Bool) -> Self { with(\.canSelect, predicate) }
 
     /// A style for one day, or `nil` for the calendar's style.
+    ///
+    /// The closure is asked for each day as it comes on screen, and again for the days on screen
+    /// on every update of this view, so that a closure that captured new state restyles them.
+    /// Keep it quick and free of side effects. State that changes without the body running
+    /// again is not noticed until the days are drawn again.
     public func styleForDate(_ style: @escaping (_ date: Date) -> CalendarView.Style?) -> Self {
         with(\.styleForDate, style)
     }
@@ -311,10 +316,13 @@ public struct KDCalendarView: UIViewRepresentable {
         syncSelection(of: view, coordinator: coordinator, bindingFollowsView: bindingFollowsView)
         syncDisplayedMonth(of: view, coordinator: coordinator, animated: animated)
         coordinator.noteBindings()
-        // The predicate is a new closure on every update and may have captured new state. It is
-        // not part of the configuration, so nothing above has reloaded the days on screen for it.
+        // The two closures are new on every update and may have captured new state. They are not
+        // part of the configuration, so nothing above has asked them again about the days on screen.
         if canSelect != nil {
             view.setNeedsSelectabilityRefresh()
+        }
+        if styleForDate != nil {
+            view.refreshDayStyles()
         }
     }
 

@@ -48,7 +48,8 @@ struct SwiftUIDemoView: View {
 
                 HStack {
                     Button("Select this week") {
-                        let calendar = Calendar.current
+                        var calendar = style.resolvedCalendar
+                        calendar.firstWeekday = style.effectiveFirstWeekday
                         let week = calendar.dateInterval(of: .weekOfYear, for: Date())!
                         var day = week.start
                         var days: [Date] = []

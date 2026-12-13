@@ -236,6 +236,70 @@ struct ScrollingTests: CalendarFixture {
         }
     }
 
+    /// A calendar that reaches under the home indicator or a notch pages on whole months: the
+    /// safe area adds no room to scroll past the first or the last page.
+    @Test(arguments: [UICollectionView.ScrollDirection.horizontal, .vertical])
+    func theGridIgnoresTheSafeArea(direction: UICollectionView.ScrollDirection) {
+        let controller = UIViewController()
+        controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 30, bottom: 30, right: 30)
+        Self.window.rootViewController = controller
+        let view = makeCalendar(start: date(2024, 1, 15), end: date(2024, 3, 10), direction: direction)
+        view.removeFromSuperview()
+        view.frame = controller.view.bounds
+        controller.view.addSubview(view)
+        Self.window.layoutIfNeeded()
+        #expect(view.collectionView.safeAreaInsets != .zero, "the grid is in the safe area")
+
+        let scrollView = view.collectionView
+        #expect(scrollView.adjustedContentInset == .zero)
+        let inset = scrollView.adjustedContentInset
+        let furthest = CGPoint(
+            x: scrollView.contentSize.width - scrollView.bounds.width + inset.right,
+            y: scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
+        #expect(furthest == view.flowLayout.contentOffset(forSection: 2), "the last swipe rests on March")
+    }
+
+    // MARK: Status bar
+
+    /// Taps the status bar as UIKit handles it: the one scroll view in the window with
+    /// `scrollsToTop` on scrolls to its top, if its delegate agrees; with several, none does.
+    private func tapStatusBar() {
+        func scrollViews(in view: UIView) -> [UIScrollView] {
+            view.subviews.flatMap { subview in
+                [subview as? UIScrollView].compactMap { $0 } + scrollViews(in: subview)
+            }
+        }
+        let candidates = scrollViews(in: Self.window).filter { $0.scrollsToTop && !$0.isHidden }
+        guard candidates.count == 1, let scrollView = candidates.first,
+            scrollView.delegate?.scrollViewShouldScrollToTop?(scrollView) ?? true
+        else { return }
+        scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: -scrollView.adjustedContentInset.top)
+        scrollView.delegate?.scrollViewDidScrollToTop?(scrollView)
+    }
+
+    @Test func aStatusBarTapLeavesTheDisplayedMonthOnScreen() {
+        let view = makeCalendar(start: date(2024, 1, 15), end: date(2024, 3, 10), direction: .vertical)
+        view.setDisplayDate(date(2024, 3, 1))
+        tapStatusBar()
+        view.layoutIfNeeded()
+        let visible = view.collectionView.indexPathsForVisibleItems
+        #expect(!visible.isEmpty && visible.allSatisfy { $0.section == 2 }, "March's days are on screen")
+        #expect(view.displayDate == date(2024, 3, 1))
+        #expect(view.headerView.monthLabel.text == "March 2024")
+        #expect(delegate(of: view).scrolledTo.last == date(2024, 3, 1))
+    }
+
+    @Test func aStatusBarTapScrollsTheHostsListBesideTheCalendar() {
+        let view = makeCalendar(start: date(2024, 1, 15), end: date(2024, 3, 10))
+        let list = UIScrollView(frame: CGRect(x: 0, y: 420, width: 350, height: 80))
+        list.contentSize = CGSize(width: 350, height: 1000)
+        list.contentOffset = CGPoint(x: 0, y: 300)
+        Self.window.addSubview(list)
+        tapStatusBar()
+        #expect(list.contentOffset.y == 0, "the host's list scrolls to its top")
+        #expect(view.displayDate == date(2024, 1, 1))
+    }
+
     // MARK: Long press
 
     @Test func longPressReportsTheDayAndItsEvents() {
