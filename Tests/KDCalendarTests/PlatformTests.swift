@@ -88,6 +88,37 @@ struct PlatformTests: CalendarFixture {
         }
     }
 
+    @Test func aDaysVoiceOverLabelFollowsItsEventsTodayAndLocale() {
+        let monday = date(2024, 1, 15)
+        let view = makeCalendar(start: date(2024, 1, 1), end: date(2024, 1, 31))
+        // January 2024 starts on a Monday, so the 15th is item 14.
+        func label() -> String? {
+            view.layoutIfNeeded()
+            return cell(view, IndexPath(item: 14, section: 0))?.accessibilityLabel
+        }
+        #expect(label() == "Monday, January 15, 2024")
+
+        view.events = [CalendarEvent(title: "a", startDate: monday, endDate: monday.addingTimeInterval(3600))]
+        #expect(label() == "Monday, January 15, 2024, 1 event")
+
+        view.now = { monday.addingTimeInterval(9 * 3600) }
+        view.reloadData()
+        #expect(label() == "Monday, January 15, 2024, Today, 1 event")
+
+        view.style.locale = Locale(identifier: "fr_FR")
+        #expect(label() == "lundi 15 janvier 2024, aujourd’hui, 1 événement")
+
+        view.events = []
+        #expect(label() == "lundi 15 janvier 2024, aujourd’hui")
+
+        // A label set on the cell is read until the cell shows a day again.
+        let dayCell = cell(view, IndexPath(item: 14, section: 0))!
+        dayCell.accessibilityLabel = "Custom"
+        #expect(dayCell.accessibilityLabel == "Custom")
+        view.reloadData()
+        #expect(label() == "lundi 15 janvier 2024, aujourd’hui")
+    }
+
     @Test func todayIsSpokenAsSuch() {
         let now = Date()
         let local = Calendar.current
@@ -241,6 +272,43 @@ struct PlatformTests: CalendarFixture {
         #expect(dayCells().allSatisfy { $0.textLabel.font.pointSize == 17 }, "and back")
     }
 
+    @Test func dayNumbersFitANewFontAndKeepItAcrossMonths() {
+        let view = makeCalendar(start: date(2024, 1, 1), end: date(2024, 3, 31))
+        setTextSize(.large, of: view)
+        func dayCells() -> [CalendarDayCell] {
+            view.collectionView.visibleCells.compactMap { $0 as? CalendarDayCell }.filter {
+                $0.configuration.day != nil
+            }
+        }
+        func expectFitted(_ comment: String) {
+            for dayCell in dayCells() {
+                let label = dayCell.textLabel
+                #expect(label.font.lineHeight <= label.frame.height, "day \(label.text ?? "") has its line, \(comment)")
+                #expect(textWidth(of: label) <= label.frame.width, "day \(label.text ?? "") has its width, \(comment)")
+            }
+        }
+
+        // A font too large for the cells shrinks, the same in every cell.
+        view.style.cellFont = UIFont.systemFont(ofSize: 80)
+        view.layoutIfNeeded()
+        expectFitted("in a large font")
+        let sizes = Set(dayCells().map { $0.textLabel.font.pointSize })
+        #expect(sizes.count == 1 && sizes.first! < 80)
+
+        // Cells recycled for the next months keep the fitted size rather than the font's own.
+        for month in [2, 3, 1] {
+            view.setDisplayDate(date(2024, month, 1))
+            view.layoutIfNeeded()
+            #expect(Set(dayCells().map { $0.textLabel.font.pointSize }) == sizes, "month \(month)")
+            expectFitted("in month \(month)")
+        }
+
+        // A font that fits is used as it is again.
+        view.style.cellFont = UIFont.systemFont(ofSize: 15)
+        view.layoutIfNeeded()
+        #expect(dayCells().allSatisfy { $0.textLabel.font.pointSize == 15 })
+    }
+
     @Test func verticalCalendarKeepsItsMonthWhenTheHeaderChangesHeight() {
         let view = makeCalendar(start: date(2024, 1, 1), end: date(2024, 6, 30), direction: .vertical)
         setTextSize(.large, of: view)
@@ -300,7 +368,7 @@ struct PlatformTests: CalendarFixture {
         let monday = date(2024, 1, 15)
         func label(_ locale: String, isToday: Bool = false, events: Int = 0) -> String {
             let view = makeCalendar(start: date(2024, 1, 1), end: date(2024, 1, 31), locale: Locale(identifier: locale))
-            return view.accessibilityLabel(for: monday, isToday: isToday, eventsCount: events)
+            return view.formatters.accessibilityLabel(for: monday, isToday: isToday, eventsCount: events)
         }
         // The tests run in an English app: only the date used to be French.
         #expect(Bundle.main.preferredLocalizations.first == "en")

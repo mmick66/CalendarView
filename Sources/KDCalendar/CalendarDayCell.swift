@@ -27,7 +27,7 @@ import UIKit
 
 /// Everything a day cell shows. `cellForItemAt` builds one per cell and the cell applies it in a
 /// single pass, so a reused cell never carries the previous day's state.
-struct DayCellConfiguration: Equatable {
+struct DayCellConfiguration {
     /// The number shown, or `nil` for a blank cell.
     var day: Int?
     /// The day this cell shows, at the start of the day, or `nil` for an adjacent or empty cell.
@@ -41,9 +41,20 @@ struct DayCellConfiguration: Equatable {
     var isWeekend = false
     var eventsCount = 0
     var style: CalendarView.Style = .default
-    var accessibilityLabel: String?
+    /// The formatters that write what VoiceOver reads for the day, or `nil` for a cell with
+    /// nothing to read.
+    var formatters: CalendarView.Formatters?
     /// Hides the cell, for the cells outside the month when adjacent days are not shown.
     var isHidden = false
+
+    /// What VoiceOver reads for the day, written each time it is read.
+    ///
+    /// VoiceOver reads it only for the cells it visits: see
+    /// ``CalendarView/Formatters/accessibilityLabel(for:isToday:eventsCount:)``.
+    var accessibilityLabel: String? {
+        guard let date, let formatters else { return nil }
+        return formatters.accessibilityLabel(for: date, isToday: isToday, eventsCount: eventsCount)
+    }
 
     /// The colours and accessibility state derived from the flags.
     struct Appearance: Equatable {
@@ -110,7 +121,8 @@ open class CalendarDayCell: UICollectionViewCell {
         didSet {
             textLabel.text = configuration.day.map(String.init)
             dotsView.isHidden = configuration.eventsCount == 0
-            accessibilityLabel = configuration.accessibilityLabel
+            // A label set on the cell lasts until the cell shows another day.
+            super.accessibilityLabel = nil
             isHidden = configuration.isHidden
             applyStyle()
             setNeedsLayout()
@@ -118,6 +130,15 @@ open class CalendarDayCell: UICollectionViewCell {
     }
 
     var style: CalendarView.Style { configuration.style }
+
+    /// What VoiceOver reads for the day, such as "Monday, January 15, 2024, Today, 1 event".
+    ///
+    /// Written when VoiceOver asks for it, from the day the cell shows. A label set here replaces
+    /// it until the cell shows another day.
+    open override var accessibilityLabel: String? {
+        get { super.accessibilityLabel ?? configuration.accessibilityLabel }
+        set { super.accessibilityLabel = newValue }
+    }
 
     open override var isSelected: Bool {
         didSet { applyStyle() }
@@ -130,8 +151,15 @@ open class CalendarDayCell: UICollectionViewCell {
         configuration = DayCellConfiguration(style: configuration.style)
     }
 
+    /// Whether the calendar view is dequeuing a cell that it configures as soon as it has it.
+    ///
+    /// ``prepareForReuse()`` then leaves the cell as it is: a blank day would be replaced before
+    /// anything draws it.
+    static var isDequeuingToConfigure = false
+
     open override func prepareForReuse() {
         super.prepareForReuse()
+        guard !CalendarDayCell.isDequeuingToConfigure else { return }
         clearStyles()
     }
 
@@ -220,16 +248,30 @@ open class CalendarDayCell: UICollectionViewCell {
         fitDayNumber()
     }
 
+    /// What the day number's font was last fitted for.
+    ///
+    /// The style's font, the label's text size and the label's size: the fitted font depends on
+    /// nothing else.
+    private var fittedFor: (font: UIFont, textSize: UIContentSizeCategory, size: CGSize)?
+
     /// Gives the day number the style's font, made smaller when the cell has no room for it.
     ///
     /// With Dynamic Type the font can outgrow the cell, most of all at the accessibility sizes. A
     /// smaller number is still read; a clipped one is not. The font shrinks until two digits fit
-    /// the label in width and a line fits it in height.
+    /// the label in width and a line fits it in height. Measured once for each font, text size and
+    /// label size, not each time the cell is configured or laid out.
     private func fitDayNumber() {
         // The label scales the style's font for its own content size category.
         textLabel.updateTraitsIfNeeded()
-        textLabel.font = style.cellFont
+        let textSize = textLabel.traitCollection.preferredContentSizeCategory
         let available = textLabel.bounds.size
+        if let fittedFor, fittedFor.font == style.cellFont, fittedFor.textSize == textSize,
+            fittedFor.size == available
+        {
+            return
+        }
+        fittedFor = (style.cellFont, textSize, available)
+        textLabel.font = style.cellFont
         guard let font = textLabel.font, available.width > 0, available.height > 0 else { return }
 
         let width = (Metrics.widestDayNumber as NSString).size(withAttributes: [.font: font]).width

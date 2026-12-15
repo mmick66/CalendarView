@@ -41,25 +41,26 @@ extension CalendarView: UICollectionViewDataSource {
     public func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath)
         -> UICollectionViewCell
     {
+        // The cell gets its whole configuration below, so it need not clear the last one first.
+        CalendarDayCell.isDequeuingToConfigure = true
         let dayCell =
             collectionView.dequeueReusableCell(withReuseIdentifier: cellReuseIdentifier, for: indexPath)
             as! CalendarDayCell
+        CalendarDayCell.isDequeuingToConfigure = false
 
         var configuration = DayCellConfiguration(style: style)
         switch snapshot.grid?.content(at: indexPath) {
         case .day(let date, let dayOfMonth):
-            let isToday = indexPath == snapshot.today
-            let eventsCount = snapshot.eventIndex.count(at: indexPath)
             configuration.style = style(for: date)
             configuration.day = dayOfMonth
             configuration.date = date
             configuration.isOutOfRange = isOutOfRange(indexPath)
             // Asks the delegate, once for this cell, whether it lets the day be selected.
             configuration.isSelectable = isSelectable(date)
-            configuration.isToday = isToday
+            configuration.isToday = indexPath == snapshot.today
             configuration.isWeekend = marksWeekends && layoutCalendar.isDateInWeekend(date)
-            configuration.eventsCount = eventsCount
-            configuration.accessibilityLabel = accessibilityLabel(for: date, isToday: isToday, eventsCount: eventsCount)
+            configuration.eventsCount = snapshot.eventIndex.count(at: indexPath)
+            configuration.formatters = formatters
         case .leading(let dayOfMonth) where style.showAdjacentDays,
             .trailing(let dayOfMonth) where style.showAdjacentDays:
             configuration.day = dayOfMonth
@@ -96,29 +97,5 @@ extension CalendarView: UICollectionViewDataSource {
                 cell.configuration.style = dayStyle
             }
         }
-    }
-
-    /// What VoiceOver reads for a day: its full date, then "Today" and the number of events where
-    /// they apply.
-    ///
-    /// The date is formatted in ``Style/locale``. The words after it are in the same language
-    /// when the library is localized in it, and in the app's language otherwise.
-    func accessibilityLabel(for date: Date, isToday: Bool, eventsCount: Int) -> String {
-        let bundle = formatters.stringsBundle
-        let locale = formatters.stringsLocale
-        var parts = [formatters.accessibility.string(from: date)]
-        if isToday {
-            parts.append(
-                String(
-                    localized: "Today", bundle: bundle, locale: locale, comment: "VoiceOver suffix for the current day")
-            )
-        }
-        if eventsCount > 0 {
-            parts.append(
-                String(
-                    localized: "\(eventsCount) events", bundle: bundle, locale: locale,
-                    comment: "VoiceOver suffix with the number of events on a day"))
-        }
-        return parts.joined(separator: ", ")
     }
 }

@@ -19,7 +19,20 @@ struct MonthGrid {
         let firstColumn: Int
         /// The number of days in the month, which can differ from the numbers they carry.
         let dayCount: Int
+        /// Whether every day of the month lasts 24 hours, so that its days can be counted without
+        /// asking the calendar: no daylight saving or other change of the time zone's offset
+        /// falls inside it.
+        let hasEvenDays: Bool
+
+        /// The number of days from the first day of the month to the day of `date`, a moment of
+        /// the month.
+        func dayOffset(of date: Date, calendar: Calendar) -> Int? {
+            guard hasEvenDays else { return MonthGrid.dayOffset(of: date, from: firstDate, calendar: calendar) }
+            return Int((date.timeIntervalSince(firstDate) / MonthGrid.secondsPerDay).rounded(.down))
+        }
     }
+
+    static let secondsPerDay: TimeInterval = 24 * 3600
 
     let calendar: Calendar
     /// The first selectable day, at the start of the day.
@@ -48,17 +61,27 @@ struct MonthGrid {
         var monthEnd: Date
         repeat {
             monthEnd = Self.endOfMonth(startingAt: monthStart, calendar: calendar)
-            let lastDay = monthEnd.addingTimeInterval(-1)
-            guard let lastOffset = Self.dayOffset(of: lastDay, from: monthStart, calendar: calendar) else { return nil }
+            let hasEvenDays = Self.hasEvenDays(from: monthStart, to: monthEnd, in: calendar)
+            let dayCount: Int
+            if hasEvenDays {
+                dayCount = Int(monthEnd.timeIntervalSince(monthStart) / Self.secondsPerDay)
+            } else {
+                let lastDay = monthEnd.addingTimeInterval(-1)
+                guard let lastOffset = Self.dayOffset(of: lastDay, from: monthStart, calendar: calendar) else {
+                    return nil
+                }
+                dayCount = lastOffset + 1
+            }
             let weekday = calendar.component(.weekday, from: monthStart)
             let firstColumn = (weekday - firstWeekday + 7) % 7
-            months.append(Month(firstDate: monthStart, firstColumn: firstColumn, dayCount: lastOffset + 1))
+            months.append(
+                Month(firstDate: monthStart, firstColumn: firstColumn, dayCount: dayCount, hasEvenDays: hasEvenDays))
             monthStart = monthEnd
         } while monthEnd <= endDay
 
         let lastSection = months.count - 1
-        guard let startOffset = Self.dayOffset(of: startDay, from: months[0].firstDate, calendar: calendar),
-            let endOffset = Self.dayOffset(of: endDay, from: months[lastSection].firstDate, calendar: calendar)
+        guard let startOffset = months[0].dayOffset(of: startDay, calendar: calendar),
+            let endOffset = months[lastSection].dayOffset(of: endDay, calendar: calendar)
         else { return nil }
         let firstCell = IndexPath(item: months[0].firstColumn + startOffset, section: 0)
         let lastCell = IndexPath(item: months[lastSection].firstColumn + endOffset, section: lastSection)
@@ -96,7 +119,7 @@ struct MonthGrid {
         // Each day of the month has the next cell, whatever its number: a calendar can skip or
         // repeat a number, as Samoa skipped 30 December 2011.
         let month = months[earlier]
-        guard let offset = Self.dayOffset(of: date, from: month.firstDate, calendar: calendar) else { return nil }
+        guard let offset = month.dayOffset(of: date, calendar: calendar) else { return nil }
         return IndexPath(item: month.firstColumn + offset, section: earlier)
     }
 
@@ -222,8 +245,33 @@ struct MonthGrid {
         return end
     }
 
-    /// The number of days from the day that starts at `first` to the day of `date`.
-    private static func dayOffset(of date: Date, from first: Date, calendar: Calendar) -> Int? {
+    /// The calendars whose days run from one midnight of the time zone to the next.
+    ///
+    /// Not the lunisolar ones, whose days Foundation can start elsewhere: the Vikram calendar
+    /// starts 9 July 2024 on the 10th.
+    private static let calendarsWithMidnightDays: Set<Calendar.Identifier> = [
+        .gregorian, .iso8601, .buddhist, .japanese, .republicOfChina, .persian, .indian, .coptic,
+        .ethiopicAmeteMihret, .ethiopicAmeteAlem, .islamic, .islamicCivil, .islamicTabular, .islamicUmmAlQura,
+    ]
+
+    /// Whether every day from `start` to `end`, both the start of a day, lasts 24 hours.
+    ///
+    /// It does in a calendar whose days run from midnight to midnight when the time zone's offset
+    /// from GMT stays the same between them. The time zone reports every change of its offset,
+    /// daylight saving or not, such as Samoa's in 2011.
+    private static func hasEvenDays(from start: Date, to end: Date, in calendar: Calendar) -> Bool {
+        guard calendarsWithMidnightDays.contains(calendar.identifier),
+            end.timeIntervalSince(start).truncatingRemainder(dividingBy: secondsPerDay) == 0
+        else { return false }
+        guard let change = calendar.timeZone.nextDaylightSavingTimeTransition(after: start) else { return true }
+        return change >= end
+    }
+
+    /// The number of days from the day that starts at `first` to the day of `date`, asking the
+    /// calendar.
+    ///
+    /// The way to count the days of a month in which they do not all last 24 hours.
+    static func dayOffset(of date: Date, from first: Date, calendar: Calendar) -> Int? {
         // Counted to the middle of the day: counting to its start comes up one short when that is
         // 00:00 and `first`, after a skipped midnight, starts at 01:00.
         let middle = calendar.startOfDay(for: date).addingTimeInterval(12 * 3600)

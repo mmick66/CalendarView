@@ -826,6 +826,91 @@ struct EngineTests: CalendarFixture {
         expectEveryDayRoundTrips(year, days: 365)
     }
 
+    @Test func daysCountedWithoutTheCalendarMatchTheCalendarsCount() throws {
+        // The grid counts the days of a month by arithmetic when they all last 24 hours, and asks
+        // the calendar otherwise. Both must put each day of the zones and calendars these tests
+        // use in the same cell.
+        var grids: [MonthGrid] = []
+        let zones = [
+            "Europe/Athens", "America/Santiago", "America/Asuncion", "America/New_York", "America/Denver",
+            "America/Phoenix", "Pacific/Honolulu", "Asia/Tokyo", "Asia/Shanghai", "Asia/Kolkata", "Africa/Addis_Ababa",
+            "Australia/Lord_Howe", "Pacific/Apia", "UTC",
+        ]
+        for zone in zones {
+            let gregorian = calendar(zone)
+            grids.append(
+                try #require(
+                    MonthGrid(
+                        start: date(gregorian, 2023, 1, 1), end: date(gregorian, 2024, 12, 31), calendar: gregorian,
+                        firstWeekday: 2)))
+        }
+        let apia = calendar("Pacific/Apia")
+        let utc = calendar("UTC")
+        let shanghai = calendar("Asia/Shanghai")
+        let kolkata = calendar("Asia/Kolkata")
+        let hebrew = calendar("UTC", identifier: .hebrew)
+        let chinese = calendar("Asia/Shanghai", identifier: .chinese)
+        let addisAbaba = calendar("Africa/Addis_Ababa")
+        let tokyo = calendar("Asia/Tokyo")
+        var cases: [(start: Date, end: Date, calendar: Calendar)] = [
+            (date(apia, 2011, 12, 1), date(apia, 2012, 1, 31), apia),
+            (date(utc, 1582, 10, 1), date(utc, 1582, 11, 30), utc),
+            (date(utc, 2023, 9, 1), date(utc, 2024, 10, 31), hebrew),
+            (date(shanghai, 2023, 1, 22), date(shanghai, 2024, 2, 9), chinese),
+            (
+                date(addisAbaba, 2023, 1, 1), date(addisAbaba, 2024, 12, 31),
+                calendar("Africa/Addis_Ababa", identifier: .ethiopicAmeteMihret)
+            ),
+            (date(tokyo, 2019, 1, 1), date(tokyo, 2019, 12, 31), calendar("Asia/Tokyo", identifier: .japanese)),
+            (date(utc, 2023, 1, 1), date(utc, 2024, 12, 31), calendar("UTC", identifier: .islamicUmmAlQura)),
+            (date(utc, 2023, 1, 1), date(utc, 2024, 12, 31), calendar("UTC", identifier: .persian)),
+        ]
+        if #available(iOS 26, *) {
+            cases.append(
+                (date(kolkata, 2024, 6, 1), date(kolkata, 2024, 7, 8), calendar("Asia/Kolkata", identifier: .vikram)))
+            cases.append(
+                (
+                    date(kolkata, 2026, 1, 1), date(kolkata, 2026, 12, 31),
+                    calendar("Asia/Kolkata", identifier: .gujarati)
+                ))
+        }
+        for (start, end, calendar) in cases {
+            grids.append(try #require(MonthGrid(start: start, end: end, calendar: calendar, firstWeekday: 1)))
+        }
+
+        var counted = (evenly: 0, byTheCalendar: 0)
+        for grid in grids {
+            for (section, month) in grid.months.enumerated() {
+                if month.hasEvenDays { counted.evenly += 1 } else { counted.byTheCalendar += 1 }
+                let monthEnd =
+                    grid.months.indices.contains(section + 1) ? grid.months[section + 1].firstDate : grid.lastMonthEnd
+                // The calendar's count of the days to the last one, and to every hour of the month.
+                let lastDay = MonthGrid.dayOffset(
+                    of: monthEnd.addingTimeInterval(-1), from: month.firstDate, calendar: grid.calendar)
+                #expect(month.dayCount == lastDay.map { $0 + 1 }, "\(grid.calendar.identifier) \(month.firstDate)")
+                // Arithmetic goes wrong, if at all, where 24 hours from the month's start and the
+                // calendar's midnights part: so the first and last second of each 24 hours, and noon.
+                var dayStart = month.firstDate
+                while dayStart < monthEnd {
+                    for seconds: TimeInterval in [0, 12 * 3600, 24 * 3600 - 1] {
+                        let moment = dayStart.addingTimeInterval(seconds)
+                        guard moment < monthEnd else { break }
+                        let offset = try #require(
+                            MonthGrid.dayOffset(of: moment, from: month.firstDate, calendar: grid.calendar))
+                        #expect(
+                            grid.indexPath(for: moment)
+                                == IndexPath(item: month.firstColumn + offset, section: section),
+                            "\(grid.calendar.identifier) \(grid.calendar.timeZone.identifier) \(moment)")
+                    }
+                    dayStart.addTimeInterval(24 * 3600)
+                }
+            }
+        }
+        #expect(counted.evenly > 100, "most months count their days by arithmetic")
+        #expect(
+            counted.byTheCalendar > 20, "the months with a change of offset and the lunisolar ones ask the calendar")
+    }
+
     // MARK: Today
 
     @Test func theTodayMarkerMovesWhenTheDayChanges() {

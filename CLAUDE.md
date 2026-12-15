@@ -82,6 +82,12 @@ scripts/lint-open-documentation.sh   # swift-format skips `open` declarations
 When several worktrees test at once, give each its own simulator (see `bd memories simulator`):
 `xcrun simctl create <name> 'iPhone 17 Pro'`, test with `-destination id=<udid>`, delete it afterwards.
 
+Performance is measured with `scripts/benchmark.sh` (run it with no arguments for the usage). It
+times the paths a user waits on in an optimised build on an iPhone and an iPad simulator of its
+own; the workloads are `Tests/KDCalendarTests/Benchmarks.swift`, which the normal test run skips.
+Compare two versions with 3 or more runs a side, alternated, on a quiet machine: one run a side
+decides nothing.
+
 The demo app (`com.karmadust.KDCalendarDemo`) takes two launch arguments: `-tab N` opens tab N
 (0 classic, 1 default style, 2 SwiftUI) and `-sampleEvents` seeds events without asking for
 calendar access. For example `xcrun simctl launch booted com.karmadust.KDCalendarDemo -tab 2 -sampleEvents`.

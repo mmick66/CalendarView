@@ -516,10 +516,12 @@ struct CalendarViewTests: CalendarFixture {
 
     @Test func configuringACellShowsTheDayWithoutParsingItBack() {
         let dayCell = CalendarDayCell(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
-        dayCell.configuration = DayCellConfiguration(day: 7, eventsCount: 2, accessibilityLabel: "Seventh")
+        let formatters = CalendarView.Formatters(calendar: utc, locale: Locale(identifier: "en_US"))
+        dayCell.configuration = DayCellConfiguration(
+            day: 7, date: date(2024, 1, 7), eventsCount: 2, formatters: formatters)
         #expect(dayCell.textLabel.text == "7")
         #expect(dayCell.dotsView.isHidden == false)
-        #expect(dayCell.accessibilityLabel == "Seventh")
+        #expect(dayCell.accessibilityLabel == "Sunday, January 7, 2024, 2 events")
         dayCell.configuration.isHidden = true
         #expect(dayCell.isHidden == true)
         dayCell.prepareForReuse()

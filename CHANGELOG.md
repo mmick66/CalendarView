@@ -6,6 +6,25 @@ All notable changes to KDCalendar are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Assigning events and showing a calendar that has events are 3 to 5 times
+  faster, which recovers the slowdown introduced in 2.3.0. A month whose days
+  all last 24 hours counts its days by arithmetic; a month with a daylight
+  saving change or a skipped day, and every lunisolar calendar, still asks the
+  calendar.
+- Paging between months is about 35 to 60 percent faster. The day number's
+  font is fitted once per font, text size and cell size, a reused cell is no
+  longer cleared just before it is filled again, and the VoiceOver label is
+  written when it is read instead of for every cell.
+- Selecting days and restyling the view are about 15 to 40 percent faster.
+
+### Added
+
+- `scripts/benchmark.sh` times the paths a user waits on (first display,
+  paging, selection, events, restyling) in an optimised build on an iPhone and
+  an iPad simulator and compares runs. The normal test run skips its workloads.
+
 ## [2.3.0] - 2026-12-13
 
 ### Fixed

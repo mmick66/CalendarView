@@ -6,8 +6,9 @@ extension CalendarView {
     /// and calendar rather than per month or per cell.
     ///
     /// They all use the calendar the grid is laid out in, ``CalendarView/layoutCalendar``, so the
-    /// text always names the days the grid shows.
-    struct Formatters {
+    /// text always names the days the grid shows. A class, so that every day cell holds one
+    /// reference to them rather than a copy of each formatter.
+    final class Formatters {
         /// The month and year shown in the header, such as "February 2024".
         let monthTitle: DateFormatter
         /// The full date read out by VoiceOver, such as "Monday, January 15, 2024".
@@ -71,6 +72,28 @@ extension CalendarView {
                 stringsBundle = .kdCalendar
                 stringsLocale = Bundle.kdCalendarLocale
             }
+        }
+
+        /// What VoiceOver reads for a day: its full date, then "Today" and the number of events
+        /// where they apply.
+        ///
+        /// The date is formatted in ``CalendarView/Style/locale``. The words after it are in the
+        /// same language when the library is localized in it, and in the app's language otherwise.
+        func accessibilityLabel(for date: Date, isToday: Bool, eventsCount: Int) -> String {
+            var parts = [accessibility.string(from: date)]
+            if isToday {
+                parts.append(
+                    String(
+                        localized: "Today", bundle: stringsBundle, locale: stringsLocale,
+                        comment: "VoiceOver suffix for the current day"))
+            }
+            if eventsCount > 0 {
+                parts.append(
+                    String(
+                        localized: "\(eventsCount) events", bundle: stringsBundle, locale: stringsLocale,
+                        comment: "VoiceOver suffix with the number of events on a day"))
+            }
+            return parts.joined(separator: ", ")
         }
 
         /// Whether `calendar` counts its years from the start of each era, so that a year's number
