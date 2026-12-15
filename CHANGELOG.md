@@ -6,6 +6,8 @@ All notable changes to KDCalendar are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-15
+
 ### Changed
 
 - Assigning events and showing a calendar that has events are 3 to 5 times
